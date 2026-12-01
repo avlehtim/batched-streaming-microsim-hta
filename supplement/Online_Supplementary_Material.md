@@ -53,11 +53,23 @@ Tracking the single incremental cost-effectiveness co-moment C~CE~ = Σ(ΔC~i~ �
 
 > Var(INMB(λ)) = λ^2^ · s~ΔE~^2^ + s~ΔC~^2^ − 2λ · (C~CE~ / (n − 1)),    MCSE(λ) = √(Var(INMB(λ)) / n)
 
-### S2.2 Two-Stage Stein Sample Size Rule
+### S2.2 Two-Stage Stein Sample Size Rule and Experiment 5 Controller Parameters
 
-Using pilot batch B~0~ (e.g., 2,500 individuals) with sample variance s~0,k~^2^ on PSA draw k, the deterministic total sample size required to target first-order MCSE ≤ τ without sequential peeking is:
+Using pilot batch B~0~ (2,500 individuals) with sample variance s~0,k~^2^ on PSA draw k, the deterministic total sample size required to target first-order MCSE ≤ τ in expectation without sequential peeking is:
 
 > n~k~^Stein^ = min(n~max~, max(B~0~, ceil(s~0,k~^2^ / τ^2^)))
+
+Because second-stage termination ignores interim draws, the resulting draw mean is unbiased under approximate normality (with slight residual correlation possible when cost skewness causes sample mean and sample variance to covary). Across 1,000 PSA draws in `Stein_Tol450`, zero draws reached the `n_max = 100,000` cap (`max n_sim = 93,727`; mean MCSE across all draws `$450.78`), confirming that the `$529.02` maximum MCSE (`psa_id = 143`, `n_sim = 21,691`) resulted solely from pilot variance underestimation in a skewed draw rather than hitting `n_max`.
+
+**Table S2B.** Hyperparameters for adaptive and Stein precision controllers in Experiment 5.
+
+| Controller Rule | Min / Pilot (n_min / B_0) | Check Interval (B_chk) | Max (n_max) | Boundary (z_crit) | Guard (τ_guard, $) | Tight / Target (τ, $) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `Adapt_Boundary_Fast` | 1,000 | 1,000 | 50,000 | 3.0 | 3,000 | 500 |
+| `Adapt_Boundary_Mid` | 1,000 | 1,000 | 100,000 | 3.5 | 2,500 | 400 |
+| `Adapt_Boundary_Strict` | 2,500 | 2,500 | 100,000 | 4.0 | 1,200 | 300 |
+| `Adapt_Tol450` | 2,500 | 2,500 | 100,000 | — | — | 450 |
+| `Stein_Tol450` | 2,500 | — (2-stage) | 100,000 | — | — | 450 |
 
 ### S2.3 Discrete-Time Competing Risks and Model Parameterization
 
@@ -94,7 +106,7 @@ Sojourn duration d~S1,i,t~ (months) starts at 0, increments by 1 month while rem
 
 ### S3.1 Empty Process Baseline, Equivalence, and Hashed RNG Independence (Exp 0 & Exp 1)
 
-Empty R runtime baselines (`r = 3` replicates) measured `47.32 ± 0.03 MiB` Tree PSS (`55.73 ± 0.05 MiB` Peak RSS) for base `Rscript` and `67.79 ± 0.06 MiB` Tree PSS (`77.10 ± 0.04 MiB` Peak RSS) for `Rscript` with compiled `Rcpp` loaded. Verification of the 3-round hashed `init_ind_rng()` over 20,000 consecutive individuals yielded lag-1 autocorrelation `r = 0.0130`, Kolmogorov–Smirnov uniformity `p = 0.2914`, and zero `NA`s.
+Empty R runtime baselines (`r = 3` replicates) measured `47.32 ± 0.03 MiB` Tree PSS (`55.73 ± 0.05 MiB` Peak RSS) for base `Rscript` and `67.79 ± 0.06 MiB` Tree PSS (`77.10 ± 0.04 MiB` Peak RSS) for `Rscript` with compiled `Rcpp` loaded. Verification of the 3-round hashed `init_ind_rng()` yielded lag-1 autocorrelation `r = 0.0130`, Kolmogorov–Smirnov uniformity `p = 0.2914`, and zero `NA`s over 20,000 individuals; across 20 sequential steps for 100,000 individuals, adjacent-individual correlations remained bounded within `|r| ≤ 0.0092`, and across 1,000 adjacent 360-cycle individual streams, pairwise correlation averaged `r = −0.0006` (`SD = 0.0523` vs. theoretical `1/√360 = 0.0527`). Production pipelines requiring cryptographic-grade guarantees should prefer counter-based RNG or formal TestU01 SmallCrush validation.
 
 **Table S4.** Experiment 1 numerical equivalence (`n_i = 20,000`, `n_t = 360`, paired CRN) and DCEA quintile verification (`Rcpp_stream`).
 
@@ -152,9 +164,9 @@ Empty R runtime baselines (`r = 3` replicates) measured `47.32 ± 0.03 MiB` Tree
 | P = 8 | 15,555.3 [16,066.6] / 4.49 s | 13,795.9 [17,517.6] / 32.09 s | 977.9 [1,116.9] / 34.56 s | 955.2 [1,079.7] / 25.50 s | 114.9 [638.3] / 1.96 s |
 | P = 16 | 31,033.7 [32,049.0] / 4.78 s | 26,237.9 [27,883.0] / 34.08 s | 1,876.9 [2,142.9] / 33.15 s | 1,844.2 [2,077.9] / 25.72 s | 149.8 [1,192.6] / 2.09 s |
 
-**Table S8.** Complete Experiment 5 metrics across all 15 fixed, boundary-adaptive, fixed-tolerance, and two-stage Stein settings (`1,000` PSA draws, `Rcpp_stream`/`run_rcpp_stein`, 16 workers), including multi-WTP EVPI and balanced O'Hagan ANOVA variance shares.
+**Table S8.** Complete Experiment 5 metrics across all 15 fixed, boundary-adaptive, fixed-tolerance, and two-stage Stein settings evaluated on the identical 1,000 PSA parameter draws (`Rcpp_stream`/`run_rcpp_stein`, 16 workers), including multi-WTP EVPI and balanced O'Hagan ANOVA variance shares.
 
-| Setting | Mean n (Min–Max) | Time (s) | Mean INMB ($50k) | Mean / Max MCSE ($) | Worst Quintile MCSE ($) | O'Hagan MC Share (%) | EVPI ($30k / $50k / $80k) | Bias ($50k) |
+| Setting | Mean n (Min–Max) | Time (s) | Mean INMB ($50k) | Mean / Max MCSE ($) | Worst Quintile MCSE ($) | O'Hagan MC Share (%) | EVPI ($30k / $50k / $80k) | Deviation vs. Ref ($50k)ᵇ |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :--- | :---: |
 | Fixed_100 | 100 | 0.21 | −1,229.40 | 10,282 / 19,522 | 35,040 | 48.04% | 204.58 / 5,463.57 / 1,306.02 | +44.11% |
 | Fixed_250 | 250 | 0.41 | −1,293.06 | 6,564 / 10,062 | 19,568 | 27.35% | 54.88 / 4,415.45 / 834.54 | +16.46% |
@@ -172,4 +184,5 @@ Empty R runtime baselines (`r = 3` replicates) measured `47.32 ± 0.03 MiB` Tree
 | Adapt_Tol450 | 56,095 (10k–95k) | 58.88 | −1,264.29 | 445 / 450 | 1,023 | N/A^a^ | 9.20 / 3,792.62 / 565.65 | +0.03% |
 | Stein_Tol450 | 54,904 (7.9k–93.7k) | 54.17 | −1,262.17 | 451 / 529 | 1,037 | N/A^a^ | 9.10 / 3,798.13 / 566.87 | +0.18% |
 
-^a^Balanced one-way O'Hagan ANOVA applies strictly to fixed-n~i~ designs; unadjusted variance ratios (mean(MCSE^2^)/Var(INMB)) were 3.18% (`Fast`), 2.32% (`Mid`), 0.77% (`Strict`), 0.16% (`Adapt_Tol450`), and 0.16% (`Stein_Tol450`).
+^a^Balanced one-way O'Hagan ANOVA applies strictly to fixed-n~i~ designs; unadjusted variance ratios (mean(MCSE^2^)/Var(INMB)) were 3.18% (`Fast`), 2.32% (`Mid`), 0.77% (`Strict`), 0.16% (`Adapt_Tol450`), and 0.16% (`Stein_Tol450`).  
+^b^Comparison against `Fixed_100000` on the same 1,000 outer parameter draws; differences near ±0.2% reflect first-order MC sampling noise rather than systematic bias.
