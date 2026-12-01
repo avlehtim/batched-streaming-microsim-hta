@@ -324,112 +324,87 @@ List run_rcpp_full(int n_i, List params, int seed = 1, bool keep_trace = true) {
     );
 }
 
-// [[Rcpp::export]]
-List run_rcpp_stream(int n_i, List params, int seed = 1, bool keep_trace = true,
-                     double mcse_tol = -1.0, int n_min = 2500, int check_every = 2500,
-                     double z_boundary = -1.0, double mcse_tight = -1.0) {
-    ModelParamsCpp mp = extract_params(params);
-    int n_t = mp.n_t;
-    int cols = n_t + 1;
+static inline void stream_one_individual(
+    int i, int seed, int n_t, int cols, bool keep_trace,
+    const ModelParamsCpp& mp,
+    const std::vector<double>& dwc, const std::vector<double>& dwe,
+    std::vector<double>& tr0_counts, std::vector<double>& tr1_counts,
+    WelfordStat& w_tc0, WelfordStat& w_tc1, WelfordStat& w_te0, WelfordStat& w_te1,
+    WelfordStat& w_dC, WelfordStat& w_dE, WelfordStat& w_inmb,
+    double (&sub_n)[5], double (&sub_dC)[5], double (&sub_dE)[5],
+    WelfordStat (&sub_inmb)[5]) {
+    uint64_t ind_seed = static_cast<uint64_t>(seed) * 1000003ULL + static_cast<uint64_t>(i + 1) * 97ULL;
+    SplitMix64 rng_cov(ind_seed);
+    double age0 = std::min(std::max(mp.age_mean + mp.age_sd * rng_cov.next_normal(), mp.age_min), mp.age_max);
+    double frailty = std::exp(mp.frailty_sd * rng_cov.next_normal());
+    int q = std::min(4, static_cast<int>(std::floor(rng_cov.next_unif() * 5.0)));
+    double ses_m = mp.ses_mult[q];
 
-    std::vector<double> dwc(cols), dwe(cols);
-    for (int t = 0; t <= n_t; ++t) {
-        dwc[t] = 1.0 / std::pow(1.0 + mp.d_c, t * mp.dt);
-        dwe[t] = 1.0 / std::pow(1.0 + mp.d_e, t * mp.dt);
-    }
+    double tc[2] = {0.0, 0.0};
+    double te[2] = {0.0, 0.0};
 
-    std::vector<double> tr0_counts(keep_trace ? cols * 4 : 0, 0.0);
-    std::vector<double> tr1_counts(keep_trace ? cols * 4 : 0, 0.0);
+    for (int trt = 0; trt <= 1; ++trt) {
+        SplitMix64 rng_cyc(ind_seed ^ 0x517cc1b727220a95ULL);
+        int state = 1;
+        int dur = 0;
+        int rel = 0;
 
-    WelfordStat w_tc0, w_tc1, w_te0, w_te1, w_dC, w_dE, w_inmb;
-    double sub_n[5] = {0}, sub_dC[5] = {0}, sub_dE[5] = {0};
-    WelfordStat sub_inmb[5];
+        tc[trt] += ind_cost(state, rel, trt, mp) * dwc[0];
+        te[trt] += ind_util(state, dur, trt, mp) * dwe[0];
 
-    int simulated = 0;
-    for (int i = 0; i < n_i; ++i) {
-        uint64_t ind_seed = static_cast<uint64_t>(seed) * 1000003ULL + static_cast<uint64_t>(i + 1) * 97ULL;
-        SplitMix64 rng_cov(ind_seed);
-        double age0 = std::min(std::max(mp.age_mean + mp.age_sd * rng_cov.next_normal(), mp.age_min), mp.age_max);
-        double frailty = std::exp(mp.frailty_sd * rng_cov.next_normal());
-        int q = std::min(4, static_cast<int>(std::floor(rng_cov.next_unif() * 5.0)));
-        double ses_m = mp.ses_mult[q];
+        if (keep_trace) {
+            if (trt == 0) tr0_counts[0] += 1.0;
+            else          tr1_counts[0] += 1.0;
+        }
 
-        double tc[2] = {0.0, 0.0};
-        double te[2] = {0.0, 0.0};
+        for (int t = 0; t < n_t; ++t) {
+            double age_t = age0 + t * mp.dt;
+            double u = rng_cyc.next_unif();
+            int next_s = 1;
+            sample_transition_ind(state, age_t, frailty, ses_m, dur, rel, trt, mp, u, next_s);
 
-        for (int trt = 0; trt <= 1; ++trt) {
-            SplitMix64 rng_cyc(ind_seed ^ 0x517cc1b727220a95ULL);
-            int state = 1;
-            int dur = 0;
-            int rel = 0;
+            int entered_s1 = (state != 2 && next_s == 2) ? 1 : 0;
+            int stayed_s1  = (state == 2 && next_s == 2) ? 1 : 0;
+            dur   = stayed_s1 ? (dur + 1) : (entered_s1 ? 1 : 0);
+            rel  += entered_s1;
+            state = next_s;
 
-            tc[trt] += ind_cost(state, rel, trt, mp) * dwc[0];
-            te[trt] += ind_util(state, dur, trt, mp) * dwe[0];
+            tc[trt] += ind_cost(state, rel, trt, mp) * dwc[t + 1];
+            te[trt] += ind_util(state, dur, trt, mp) * dwe[t + 1];
 
             if (keep_trace) {
-                if (trt == 0) tr0_counts[0 * 4 + 0] += 1.0;
-                else          tr1_counts[0 * 4 + 0] += 1.0;
+                if (trt == 0) tr0_counts[(t + 1) * 4 + (state - 1)] += 1.0;
+                else          tr1_counts[(t + 1) * 4 + (state - 1)] += 1.0;
             }
-
-            for (int t = 0; t < n_t; ++t) {
-                double age_t = age0 + t * mp.dt;
-                double u = rng_cyc.next_unif();
-                int next_s = 1;
-                sample_transition_ind(state, age_t, frailty, ses_m, dur, rel, trt, mp, u, next_s);
-
-                int entered_s1 = (state != 2 && next_s == 2) ? 1 : 0;
-                int stayed_s1  = (state == 2 && next_s == 2) ? 1 : 0;
-                dur   = stayed_s1 ? (dur + 1) : (entered_s1 ? 1 : 0);
-                rel  += entered_s1;
-                state = next_s;
-
-                tc[trt] += ind_cost(state, rel, trt, mp) * dwc[t + 1];
-                te[trt] += ind_util(state, dur, trt, mp) * dwe[t + 1];
-
-                if (keep_trace) {
-                    if (trt == 0) tr0_counts[(t + 1) * 4 + (state - 1)] += 1.0;
-                    else          tr1_counts[(t + 1) * 4 + (state - 1)] += 1.0;
-                }
-            }
-        }
-
-        double dc = tc[1] - tc[0];
-        double de = te[1] - te[0];
-        double inmb = mp.wtp * de - dc;
-
-        w_tc0.update(tc[0]);
-        w_tc1.update(tc[1]);
-        w_te0.update(te[0]);
-        w_te1.update(te[1]);
-        w_dC.update(dc);
-        w_dE.update(de);
-        w_inmb.update(inmb);
-
-        sub_n[q] += 1.0;
-        sub_dC[q] += dc;
-        sub_dE[q] += de;
-        sub_inmb[q].update(inmb);
-
-        simulated = i + 1;
-
-        // Adaptive online stopping check at batch boundaries
-        if (simulated >= n_min && (simulated % check_every == 0)) {
-            double cur_mcse = w_inmb.mcse();
-            bool stop = false;
-            if (mcse_tol > 0.0 && cur_mcse <= mcse_tol) {
-                stop = true;
-            }
-            if (!stop && z_boundary > 0.0 && mcse_tight > 0.0) {
-                // Boundary-aware stopping: stop if sign of INMB is confident at z_boundary, OR tight tol reached
-                if ((std::abs(w_inmb.mean) > z_boundary * cur_mcse && cur_mcse <= mcse_tight * 4.0) ||
-                    (cur_mcse <= mcse_tight)) {
-                    stop = true;
-                }
-            }
-            if (stop) break;
         }
     }
 
+    double dc = tc[1] - tc[0];
+    double de = te[1] - te[0];
+    double inmb = mp.wtp * de - dc;
+
+    w_tc0.update(tc[0]);
+    w_tc1.update(tc[1]);
+    w_te0.update(te[0]);
+    w_te1.update(te[1]);
+    w_dC.update(dc);
+    w_dE.update(de);
+    w_inmb.update(inmb);
+
+    sub_n[q] += 1.0;
+    sub_dC[q] += dc;
+    sub_dE[q] += de;
+    sub_inmb[q].update(inmb);
+}
+
+static List build_stream_list(
+    int simulated, int cols, bool keep_trace,
+    const std::vector<double>& tr0_counts, const std::vector<double>& tr1_counts,
+    const WelfordStat& w_tc0, const WelfordStat& w_tc1,
+    const WelfordStat& w_te0, const WelfordStat& w_te1,
+    const WelfordStat& w_dC, const WelfordStat& w_dE, const WelfordStat& w_inmb,
+    const double (&sub_n)[5], const double (&sub_dC)[5], const double (&sub_dE)[5],
+    const WelfordStat (&sub_inmb)[5]) {
     NumericMatrix tr0, tr1;
     if (keep_trace) {
         tr0 = NumericMatrix(cols, 4);
@@ -476,4 +451,96 @@ List run_rcpp_stream(int n_i, List params, int seed = 1, bool keep_trace = true,
         Named("trace_trt")    = keep_trace ? wrap(tr1) : R_NilValue,
         Named("subgroups")    = sub_df
     );
+}
+
+// [[Rcpp::export]]
+List run_rcpp_stream(int n_i, List params, int seed = 1, bool keep_trace = true,
+                     double mcse_tol = -1.0, int n_min = 2500, int check_every = 2500,
+                     double z_boundary = -1.0, double mcse_tight = -1.0,
+                     double mcse_guard = -1.0) {
+    ModelParamsCpp mp = extract_params(params);
+    int n_t = mp.n_t;
+    int cols = n_t + 1;
+
+    std::vector<double> dwc(cols), dwe(cols);
+    for (int t = 0; t <= n_t; ++t) {
+        dwc[t] = 1.0 / std::pow(1.0 + mp.d_c, t * mp.dt);
+        dwe[t] = 1.0 / std::pow(1.0 + mp.d_e, t * mp.dt);
+    }
+
+    std::vector<double> tr0_counts(keep_trace ? cols * 4 : 0, 0.0);
+    std::vector<double> tr1_counts(keep_trace ? cols * 4 : 0, 0.0);
+
+    WelfordStat w_tc0, w_tc1, w_te0, w_te1, w_dC, w_dE, w_inmb;
+    double sub_n[5] = {0}, sub_dC[5] = {0}, sub_dE[5] = {0};
+    WelfordStat sub_inmb[5];
+
+    int simulated = 0;
+    for (int i = 0; i < n_i; ++i) {
+        stream_one_individual(i, seed, n_t, cols, keep_trace, mp, dwc, dwe,
+                              tr0_counts, tr1_counts, w_tc0, w_tc1, w_te0, w_te1,
+                              w_dC, w_dE, w_inmb, sub_n, sub_dC, sub_dE, sub_inmb);
+        simulated = i + 1;
+
+        if (simulated >= n_min && (simulated % check_every == 0)) {
+            double cur_mcse = w_inmb.mcse();
+            bool stop = false;
+            if (mcse_tol > 0.0 && cur_mcse <= mcse_tol) {
+                stop = true;
+            }
+            if (!stop && z_boundary > 0.0 && mcse_tight > 0.0) {
+                double eff_guard = (mcse_guard > 0.0) ? mcse_guard : (mcse_tight * 4.0);
+                if ((std::abs(w_inmb.mean) > z_boundary * cur_mcse && cur_mcse <= eff_guard) ||
+                    (cur_mcse <= mcse_tight)) {
+                    stop = true;
+                }
+            }
+            if (stop) break;
+        }
+    }
+
+    return build_stream_list(simulated, cols, keep_trace, tr0_counts, tr1_counts,
+                             w_tc0, w_tc1, w_te0, w_te1, w_dC, w_dE, w_inmb,
+                             sub_n, sub_dC, sub_dE, sub_inmb);
+}
+
+// [[Rcpp::export]]
+List run_rcpp_stein(int n_pilot, int n_max, double mcse_tol, List params, int seed = 1, bool keep_trace = false) {
+    ModelParamsCpp mp = extract_params(params);
+    int n_t = mp.n_t;
+    int cols = n_t + 1;
+
+    std::vector<double> dwc(cols), dwe(cols);
+    for (int t = 0; t <= n_t; ++t) {
+        dwc[t] = 1.0 / std::pow(1.0 + mp.d_c, t * mp.dt);
+        dwe[t] = 1.0 / std::pow(1.0 + mp.d_e, t * mp.dt);
+    }
+
+    std::vector<double> tr0_counts(keep_trace ? cols * 4 : 0, 0.0);
+    std::vector<double> tr1_counts(keep_trace ? cols * 4 : 0, 0.0);
+
+    WelfordStat w_tc0, w_tc1, w_te0, w_te1, w_dC, w_dE, w_inmb;
+    double sub_n[5] = {0}, sub_dC[5] = {0}, sub_dE[5] = {0};
+    WelfordStat sub_inmb[5];
+
+    int pilot = std::max(2, std::min(n_pilot, n_max));
+    for (int i = 0; i < pilot; ++i) {
+        stream_one_individual(i, seed, n_t, cols, keep_trace, mp, dwc, dwe,
+                              tr0_counts, tr1_counts, w_tc0, w_tc1, w_te0, w_te1,
+                              w_dC, w_dE, w_inmb, sub_n, sub_dC, sub_dE, sub_inmb);
+    }
+
+    double pilot_var = (w_inmb.n > 1.0) ? (w_inmb.M2 / (w_inmb.n - 1.0)) : 0.0;
+    long long n_target = static_cast<long long>(std::ceil(pilot_var / (mcse_tol * mcse_tol)));
+    int n_total = std::max(pilot, static_cast<int>(std::min<long long>(n_max, n_target)));
+
+    for (int i = pilot; i < n_total; ++i) {
+        stream_one_individual(i, seed, n_t, cols, keep_trace, mp, dwc, dwe,
+                              tr0_counts, tr1_counts, w_tc0, w_tc1, w_te0, w_te1,
+                              w_dC, w_dE, w_inmb, sub_n, sub_dC, sub_dE, sub_inmb);
+    }
+
+    return build_stream_list(n_total, cols, keep_trace, tr0_counts, tr1_counts,
+                             w_tc0, w_tc1, w_te0, w_te1, w_dC, w_dE, w_inmb,
+                             sub_n, sub_dC, sub_dE, sub_inmb);
 }

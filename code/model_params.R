@@ -81,13 +81,16 @@ lcg_step <- function(state) {
 }
 
 init_ind_rng <- function(ind_indices, seed = 1L) {
-  # Mix seed and individual index into valid non-zero 31-bit state
-  s <- ((as.numeric(ind_indices) * 104729.0 + as.numeric(seed) * 7919.0 + 12345.0) %% 2147483646.0) + 1.0
-  # 3 warm-up steps to decorrelate consecutive individual indices
-  s <- lcg_step(s)
-  s <- lcg_step(s)
-  s <- lcg_step(s)
-  s
+  # 3-round non-linear 31-bit avalanche hash of (ind_indices, seed) into [1, 2147483646]
+  # Eliminates sequential-seed correlation while keeping all integer intermediates exact in R
+  s <- (as.numeric(ind_indices) * 104729.0 + as.numeric(seed) * 7919.0 + 12345.0) %% 2147483646.0
+  x <- as.integer(s) + 1L
+  x <- bitwXor(x, bitwShiftR(x, 15L))
+  x <- as.integer((as.numeric(x) * 2654435.0) %% 2147483647.0)
+  x <- bitwXor(x, bitwShiftR(x, 13L))
+  x <- as.integer((as.numeric(x) * 1597334.0) %% 2147483647.0)
+  x <- bitwXor(x, bitwShiftR(x, 16L))
+  ((as.numeric(x) * 2246822.0 + 12345.0) %% 2147483646.0) + 1.0
 }
 
 # Box-Muller normal from two uniform draws in (0,1)

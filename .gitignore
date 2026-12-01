@@ -1,5 +1,7 @@
 rcpp_cache/
 exp5_cache/
+results/exp5_cache/
+results/exp5_cache_v2/
 __pycache__/
 *.pyc
 *.pyo
@@ -7,6 +9,7 @@ __pycache__/
 *.dll
 *.o
 *.rds
+*.log
 .Rhistory
 .RData
 .Rproj.user/

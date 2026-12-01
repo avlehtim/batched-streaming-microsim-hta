@@ -57,5 +57,19 @@ df <- rbind(
 write.csv(df, file.path(res_dir, "exp1_verification.csv"), row.names = FALSE)
 write.csv(r_stream$subgroups, file.path(res_dir, "exp1_dcea_subgroups_R.csv"), row.names = FALSE)
 write.csv(c_stream$subgroups, file.path(res_dir, "exp1_dcea_subgroups_Rcpp.csv"), row.names = FALSE)
-cat("Saved exp1_verification.csv\n")
+
+# RNG independence audit across 20,000 consecutive individuals
+rng_s <- init_ind_rng(seq_len(n_i), seed = seed)
+u_audit <- lcg_step(rng_s) / 2147483647.0
+lag1_r <- cor(u_audit[-n_i], u_audit[-1L])
+ks_p <- suppressWarnings(ks.test(u_audit, "punif")$p.value)
+rng_audit_df <- data.frame(
+  n_individuals = n_i,
+  any_na = anyNA(rng_s) || anyNA(u_audit),
+  lag1_autocorrelation = lag1_r,
+  ks_uniform_pvalue = ks_p,
+  stringsAsFactors = FALSE
+)
+write.csv(rng_audit_df, file.path(res_dir, "exp1_rng_audit.csv"), row.names = FALSE)
+cat(sprintf("Saved exp1_verification.csv | RNG lag-1 r = %.6f (KS p = %.4f)\n", lag1_r, ks_p))
 print(df[, c("architecture", "delta_C", "delta_E", "icer", "inmb", "mcse_inmb", "abs_diff_inmb_vs_ref", "max_trace_diff_vs_ref")])

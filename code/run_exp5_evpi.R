@@ -1,4 +1,4 @@
-# run_exp5_evpi.R (portable; compiles Rcpp ONCE in parent, ForkCluster on Unix, explicit args)
+# run_exp5_evpi.R: Fixed cohorts, Adaptive Pareto Frontier, and Two-Stage Stein Estimator
 full_args <- commandArgs(trailingOnly = FALSE)
 file_arg <- sub("^--file=", "", full_args[grep("^--file=", full_args)])
 code_dir <- if (length(file_arg) > 0L) normalizePath(dirname(file_arg[1])) else normalizePath("code")
@@ -29,7 +29,7 @@ cl <- if (.Platform$OS.type == "unix") {
 }
 on.exit(parallel::stopCluster(cl), add = TRUE)
 
-worker_psa_draw <- function(k, n_i, mcse_tol, n_min, check_every, z_boundary, mcse_tight, base_p, psa_tbl) {
+worker_psa_draw <- function(k, method, n_i, mcse_tol, n_min, check_every, z_boundary, mcse_tight, mcse_guard, base_p, psa_tbl) {
   pk <- base_p
   row <- psa_tbl[k, ]
   pk$hr.Trt <- row$hr.Trt
@@ -44,11 +44,15 @@ worker_psa_draw <- function(k, n_i, mcse_tol, n_min, check_every, z_boundary, mc
   pk$rr.S1  <- row$rr.S1
   pk$rr.S2  <- row$rr.S2
 
-  res <- run_rcpp_stream(
-    n_i = n_i, params = pk, seed = k, keep_trace = FALSE,
-    mcse_tol = mcse_tol, n_min = n_min, check_every = check_every,
-    z_boundary = z_boundary, mcse_tight = mcse_tight
-  )
+  res <- if (method == "stein") {
+    run_rcpp_stein(n_pilot = n_min, n_max = n_i, mcse_tol = mcse_tol, params = pk, seed = k, keep_trace = FALSE)
+  } else {
+    run_rcpp_stream(
+      n_i = n_i, params = pk, seed = k, keep_trace = FALSE,
+      mcse_tol = mcse_tol, n_min = n_min, check_every = check_every,
+      z_boundary = z_boundary, mcse_tight = mcse_tight, mcse_guard = mcse_guard
+    )
+  }
   q_mcse <- res$subgroups$mcse_inmb
   c(
     psa_id = k,
@@ -65,34 +69,37 @@ worker_psa_draw <- function(k, n_i, mcse_tol, n_min, check_every, z_boundary, mc
   )
 }
 
-eval_psa_setting <- function(setting_label, n_i, mcse_tol = -1.0, n_min = 2500L,
-                             check_every = 2500L, z_boundary = -1.0, mcse_tight = -1.0) {
-  force(n_i); force(mcse_tol); force(n_min); force(check_every); force(z_boundary); force(mcse_tight)
+eval_psa_setting <- function(st) {
   t0 <- proc.time()[["elapsed"]]
   out <- parallel::parLapply(
     cl, seq_len(n_psa), worker_psa_draw,
-    n_i = n_i, mcse_tol = mcse_tol, n_min = n_min, check_every = check_every,
-    z_boundary = z_boundary, mcse_tight = mcse_tight, base_p = base_p, psa_tbl = psa_tbl
+    method = st$method, n_i = st$n_i, mcse_tol = st$mcse_tol,
+    n_min = st$n_min, check_every = st$check_every,
+    z_boundary = st$z, mcse_tight = st$tight, mcse_guard = st$guard,
+    base_p = base_p, psa_tbl = psa_tbl
   )
   t1 <- proc.time()[["elapsed"]]
-
   df <- as.data.frame(do.call(rbind, out))
-  df$setting <- setting_label
+  df$setting <- st$label
   list(df = df, elapsed_sec = t1 - t0)
 }
 
 settings <- list(
-  list(label = "Fixed_100",       n_i = 100L,    mcse_tol = -1,    n_min = 100L,  check_every = 100L,  z = -1,  tight = -1),
-  list(label = "Fixed_250",       n_i = 250L,    mcse_tol = -1,    n_min = 250L,  check_every = 250L,  z = -1,  tight = -1),
-  list(label = "Fixed_500",       n_i = 500L,    mcse_tol = -1,    n_min = 500L,  check_every = 500L,  z = -1,  tight = -1),
-  list(label = "Fixed_1000",      n_i = 1000L,   mcse_tol = -1,    n_min = 1000L, check_every = 1000L, z = -1,  tight = -1),
-  list(label = "Fixed_2500",      n_i = 2500L,   mcse_tol = -1,    n_min = 2500L, check_every = 2500L, z = -1,  tight = -1),
-  list(label = "Fixed_5000",      n_i = 5000L,   mcse_tol = -1,    n_min = 2500L, check_every = 2500L, z = -1,  tight = -1),
-  list(label = "Fixed_10000",     n_i = 10000L,  mcse_tol = -1,    n_min = 2500L, check_every = 2500L, z = -1,  tight = -1),
-  list(label = "Fixed_50000",     n_i = 50000L,  mcse_tol = -1,    n_min = 2500L, check_every = 2500L, z = -1,  tight = -1),
-  list(label = "Fixed_100000",    n_i = 100000L, mcse_tol = -1,    n_min = 2500L, check_every = 2500L, z = -1,  tight = -1),
-  list(label = "Adapt_Tol450",    n_i = 100000L, mcse_tol = 450.0, n_min = 2500L, check_every = 2500L, z = -1,  tight = -1),
-  list(label = "Adapt_Boundary",  n_i = 100000L, mcse_tol = -1.0,  n_min = 2500L, check_every = 2500L, z = 4.0, tight = 300.0)
+  list(label = "Fixed_100",             method = "stream", n_i = 100L,    mcse_tol = -1,    n_min = 100L,  check_every = 100L,  z = -1,  tight = -1,    guard = -1),
+  list(label = "Fixed_250",             method = "stream", n_i = 250L,    mcse_tol = -1,    n_min = 250L,  check_every = 250L,  z = -1,  tight = -1,    guard = -1),
+  list(label = "Fixed_500",             method = "stream", n_i = 500L,    mcse_tol = -1,    n_min = 500L,  check_every = 500L,  z = -1,  tight = -1,    guard = -1),
+  list(label = "Fixed_1000",            method = "stream", n_i = 1000L,   mcse_tol = -1,    n_min = 1000L, check_every = 1000L, z = -1,  tight = -1,    guard = -1),
+  list(label = "Fixed_2500",            method = "stream", n_i = 2500L,   mcse_tol = -1,    n_min = 2500L, check_every = 2500L, z = -1,  tight = -1,    guard = -1),
+  list(label = "Fixed_5000",            method = "stream", n_i = 5000L,   mcse_tol = -1,    n_min = 2500L, check_every = 2500L, z = -1,  tight = -1,    guard = -1),
+  list(label = "Fixed_10000",           method = "stream", n_i = 10000L,  mcse_tol = -1,    n_min = 2500L, check_every = 2500L, z = -1,  tight = -1,    guard = -1),
+  list(label = "Fixed_25000",           method = "stream", n_i = 25000L,  mcse_tol = -1,    n_min = 2500L, check_every = 2500L, z = -1,  tight = -1,    guard = -1),
+  list(label = "Fixed_50000",           method = "stream", n_i = 50000L,  mcse_tol = -1,    n_min = 2500L, check_every = 2500L, z = -1,  tight = -1,    guard = -1),
+  list(label = "Fixed_100000",          method = "stream", n_i = 100000L, mcse_tol = -1,    n_min = 2500L, check_every = 2500L, z = -1,  tight = -1,    guard = -1),
+  list(label = "Adapt_Boundary_Fast",   method = "stream", n_i = 50000L,  mcse_tol = -1,    n_min = 1000L, check_every = 1000L, z = 3.0, tight = 500.0, guard = 3000.0),
+  list(label = "Adapt_Boundary_Mid",    method = "stream", n_i = 100000L, mcse_tol = -1,    n_min = 1000L, check_every = 1000L, z = 3.5, tight = 400.0, guard = 2500.0),
+  list(label = "Adapt_Boundary_Strict", method = "stream", n_i = 100000L, mcse_tol = -1,    n_min = 2500L, check_every = 2500L, z = 4.0, tight = 300.0, guard = 1200.0),
+  list(label = "Adapt_Tol450",          method = "stream", n_i = 100000L, mcse_tol = 450.0, n_min = 2500L, check_every = 2500L, z = -1,  tight = -1,    guard = -1),
+  list(label = "Stein_Tol450",          method = "stein",  n_i = 100000L, mcse_tol = 450.0, n_min = 2500L, check_every = 2500L, z = -1,  tight = -1,    guard = -1)
 )
 
 cache_dir <- file.path(res_dir, "exp5_cache")
@@ -110,8 +117,8 @@ for (st in settings) {
     cat(sprintf("Loading cached Exp5 %s...\n", st$label))
     res <- readRDS(rds_path)
   } else {
-    cat(sprintf("Running Exp5 %s (n_i=%d)...\n", st$label, st$n_i))
-    res <- eval_psa_setting(st$label, st$n_i, st$mcse_tol, st$n_min, st$check_every, st$z, st$tight)
+    cat(sprintf("Running Exp5 %s (method=%s, n_i=%d)...\n", st$label, st$method, st$n_i))
+    res <- eval_psa_setting(st)
     saveRDS(res, rds_path)
   }
   df <- res$df
@@ -122,7 +129,6 @@ for (st in settings) {
   evpi50 <- mean(pmax(0.0, inmb50)) - max(0.0, mean(inmb50))
   pce50  <- mean(inmb50 > 0.0)
 
-  # O'Hagan et al. (2007) ANOVA variance decomposition at WTP = $50,000
   var_obs <- var(inmb50)
   var_mc_mean <- mean(df$mcse_inmb^2)
   var_theta_hat <- max(0.0, var_obs - var_mc_mean)
@@ -130,6 +136,7 @@ for (st in settings) {
 
   anova_rows[[st$label]] <- data.frame(
     setting = st$label,
+    design_type = ifelse(startsWith(st$label, "Fixed"), "fixed", "adaptive"),
     mean_n_sim = mean(df$n_sim),
     var_observed_total = var_obs,
     var_first_order_mc = var_mc_mean,
@@ -151,6 +158,7 @@ for (st in settings) {
     mean_inmb_50k = mean(inmb50),
     psa_sd_inmb_50k = sd(inmb50),
     mean_mcse_inmb_50k = mean(df$mcse_inmb),
+    max_mcse_inmb_50k = max(df$mcse_inmb),
     mean_worst_quintile_mcse = mean(df$worst_q_mcse),
     p_ce_50k = pce50,
     evpi_50k = evpi50,
@@ -194,6 +202,4 @@ write.csv(draws_df, file.path(res_dir, "exp5_all_draws.csv"), row.names = FALSE)
 write.csv(anova_df, file.path(res_dir, "exp5_anova_decomposition.csv"), row.names = FALSE)
 
 cat("\n=== EXP 5 SUMMARY ===\n")
-print(sum_df[, c("setting", "mean_n_sim", "elapsed_sec", "mean_inmb_50k", "psa_sd_inmb_50k", "mean_mcse_inmb_50k", "p_ce_50k", "evpi_50k", "evpi_bias_pct", "speedup_vs_ref")])
-cat("\n=== O'HAGAN ANOVA VARIANCE DECOMPOSITION ===\n")
-print(anova_df[, c("setting", "mean_n_sim", "sd_second_order_theta_hat", "mc_variance_share_pct")])
+print(sum_df[, c("setting", "mean_n_sim", "elapsed_sec", "mean_inmb_50k", "mean_mcse_inmb_50k", "max_mcse_inmb_50k", "p_ce_50k", "evpi_50k", "evpi_bias_pct", "speedup_vs_ref")])

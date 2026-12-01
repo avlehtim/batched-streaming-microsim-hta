@@ -1,0 +1,7 @@
+process_type,rep,peak_tree_pss_mib,peak_rss_mib
+R_base,1,47.3,55.71
+R_base,2,47.36,55.79
+R_base,3,47.3,55.7
+R_with_Rcpp,1,67.8,77.12
+R_with_Rcpp,2,67.73,77.05
+R_with_Rcpp,3,67.84,77.13
