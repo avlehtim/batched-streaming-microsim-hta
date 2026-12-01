@@ -1,0 +1,14 @@
+rcpp_cache/
+exp5_cache/
+__pycache__/
+*.pyc
+*.pyo
+*.so
+*.dll
+*.o
+*.rds
+.Rhistory
+.RData
+.Rproj.user/
+.DS_Store
+Thumbs.db

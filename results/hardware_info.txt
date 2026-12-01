@@ -1,0 +1,33 @@
+Hostname: kudos
+Date: 2026-12-01T12:42:44+02:00
+--- OS ---
+Linux kudos 5.14.0-687.66.1.el9_8.x86_64 #1 SMP PREEMPT_DYNAMIC Thu Nov 5 17:03:23 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux
+--- CPU ---
+Architecture:                            x86_64
+CPU(s):                                  64
+On-line CPU(s) list:                     0-63
+Model name:                              Intel(R) Xeon(R) Gold 5416S
+Thread(s) per core:                      2
+Core(s) per socket:                      16
+Socket(s):                               2
+CPU(s) scaling MHz:                      39%
+L1d cache:                               1.5 MiB (32 instances)
+L1i cache:                               1 MiB (32 instances)
+L2 cache:                                64 MiB (32 instances)
+L3 cache:                                60 MiB (2 instances)
+NUMA node0 CPU(s):                       0-15,32-47
+NUMA node1 CPU(s):                       16-31,48-63
+Vulnerability L1tf:                      Not affected
+--- Memory ---
+               total        used        free      shared  buff/cache   available
+Mem:           502Gi        88Gi       168Gi        61Mi       249Gi       413Gi
+Swap:          4.0Gi       4.0Mi       4.0Gi
+--- R & Compiler ---
+/opt/R/4.5.1/bin/Rscript
+/usr/bin/g++
+/usr/bin/python3
+Rscript (R) version 4.5.1 (2025-06-13)
+g++ (GCC) 11.5.0 20240719 (Red Hat 11.5.0-14)
+Python 3.9.25
+WARNING: ignoring environment value of R_HOME
+Rcpp available: TRUE 
